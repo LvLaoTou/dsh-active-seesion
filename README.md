@@ -24,6 +24,7 @@ DSH 里多个工作区、每个工作区几十个会话，并行开工以后很�
 | 一键跳转 | 点任意一行直接打开该会话，主区自动切回对话 |
 | 状态筛选 | 点顶部统计栏的任意状态（如**失败 2**）只看对应会话；再点一次或点「查看全部」取消。搜索会叠加在当前筛选上 |
 | 归档会话 | 每行右侧有归档按钮，从活跃列表移除；仍在运行/有后台工作的会话会先列明并确认「停止并归档」 |
+| 在线更新 | 面板顶部显示当前版本。插件管理器从 GitHub 安装的副本默认每 30 分钟检查一次 tag，发现新版本会自动更新；可手动检查或关闭自动更新 |
 | 状态同源 | 运行/待确认/未读与侧栏状态点是同一份数据；只有失败由本插件折 |
 
 ## 环境要求
@@ -247,29 +248,79 @@ session-query index with openAt "never"
 - **不显示已归档会话**。归档是明确的「这件事结束了」，它不该再占「现在在干什么」的位置。
 - **不做通知**。要推送请另行配置通知插件，这里只负责让人一眼看见。
 
+## 在线更新
+
+面板顶部的「在线更新」卡片显示当前版本和更新状态；**自动更新默认开启**。
+
+### 发布一个版本（作者流程）
+
+1. 先改 `package.json` 的 `version`（例如 `0.5.0`），提交并推到 GitHub。
+2. 在这个提交上打同名 tag 并推送：
+
+```sh
+git tag v0.5.0
+git push origin v0.5.0
+```
+
+3. 其他电脑上的 DSH 会在下一次检查时看到这个 tag 并更新；也可以随时点卡片上的「检查更新」。
+
+tag 必须是 semver：`v<major>.<minor>.<patch>`（也接受不带 `v` 的写法，例如 `0.5.0`；预发布 `v0.5.0-beta.1` 也能识别并按 semver 排序）。**tag 里的 `package.json` 名称必须是 `dsh-active-sessions`，`version` 必须和 tag 一致**；不一致会在检查阶段报错，不会动已安装的版本。
+
+### 更新是怎么做的
+
+- 页面加载约 1.5 秒后检查一次；之后每 5 分钟看一次时间，距上次检查超过 30 分钟才真正请求 GitHub
+- 匿名读取 `https://api.github.com/repos/LvLaoTou/dsh-active-seesion/tags`，取 semver 最大的 tag；只有比当前已安装版本大才继续
+- 先读该 tag 里的 `package.json` 核对名称/版本，再调用 DSH 插件管理器的 `updateBundle('dsh-active-sessions', 新版本, { spec: 'github:LvLaoTou/dsh-active-seesion#<完整 commit SHA>' })`
+- 安装、校验、保留启用状态和**失败回滚**全部由 DSH 插件管理器负责；插件本身不下载文件、不改磁盘上的代码
+- 自动更新开启时无需点击：发现新版本就直接更新。关闭后只提示「发现新版本 vX」，需要你点「更新到 vX」
+- 同一版本的自动更新失败后 6 小时内不会自动重试，避免反复刷 pnpm；手动「更新到 vX」重试不受限
+- 更新后按结果提示刷新页面或重启 DSH；如果返回 `restart-required`，卡片会明确说明
+
+### 前提与边界
+
+- **只有用 DSH 插件管理器从 GitHub 安装的副本才支持在线更新**：profile 依赖会被记成固定到某个完整 commit 的 `github:...#<sha>`，插件管理器因此能把它原子替换
+- `link:` / `file:` 本地安装、或手动写成 Git 分支/tag/范围而没固定 commit 的依赖都不支持；卡片会显示「当前安装方式不支持在线更新」，开发时请继续用 `git pull` 或重新安装
+- **从 `0.4.0` 起才有这个更新器**：`0.3.0` 及更早的旧副本需要先手动升级/重新安装到 `0.4.0`，之后才能自动接收新 tag
+- 检查由已加载的 DSH Web/Desktop 页面发起；页面没打开不会轮询，打开后会补检。GitHub API 匿名限流为 60 次/小时/IP，30 分钟一次的检查远低于这个量；网络失败时卡片显示错误，「检查更新」可重试
+- 只跟踪 `LvLaoTou/dsh-active-seesion`；如果 fork 到别的仓库，需要同时改 `lib/client.js` 里的 `UPDATE_SLUG` 和 `package.json` 的 `repository`
+
 ## 安装
 
-把仓库克隆到本地任意目录，然后在 DSH 的 profile 里装上：
+### 方式一（推荐）：用插件管理器从 GitHub 安装——支持在线更新
+
+在 Web 左侧栏 **插件 → 添加插件** 里填 GitHub 地址：
+
+```
+https://github.com/LvLaoTou/dsh-active-seesion
+```
+
+或者命令行：
+
+```sh
+dsh plugin --profile <你的 profile> add github:LvLaoTou/dsh-active-seesion
+```
+
+插件管理器会把依赖记成固定到某个完整 commit 的 `github:...#<sha>`，这正是在线更新要求的安装方式。装好后如果入口没马上出现，重启一次 DSH。
+
+### 方式二（开发）：克隆后 `link:` 指向源码
+
+把仓库克隆到本地任意目录：
 
 ```sh
 git clone https://github.com/LvLaoTou/dsh-active-seesion.git dsh-active-sessions
 ```
 
-再把它加进 profile 的依赖（`~/.dsh/profiles/<你的 profile>/package.json`）：
+再把它以 `link:` 加进 profile 依赖（插件管理器装 bundle 时传 `link:` 前缀也可以）：
 
 ```json
 "dsh-active-sessions": "link:<克隆下来的绝对路径>"
 ```
 
-或者直接用插件管理器装 bundle，传 `link:` 前缀即可。
-
-用 `link:` 时 pnpm 建的是 **Junction / 符号链接**，指向你的源码目录，所以：
+用 `link:` 时 pnpm 建的是 **Junction / 符号链接**，指向你的源码目录，适合本地开发，**但这种安装不支持在线更新**（面板卡片会直接说明）：
 
 - **改 `lib/client.js` 保存即生效**——不用重新安装、不用重启 DSH，GUI 里下一秒就是新行为（客户端 bundle 由 `/plugins` 按文件 mtime 发新版）
 - 改 `cordis.patch.yml` 或 `package.json` 仍需重启 DSH（那两份是 Host 启动时读的）
-- 想改成"安装副本"模式，用 `file:` 前缀重装即可
-
-首次安装后重启一次 DSH 让 Host 读到新的 bundle 行。
+- 第一次安装后重启一次 DSH，让 Host 读到新的 bundle 行
 
 改动本插件时注意两侧的差别：
 
@@ -301,7 +352,7 @@ dsh-active-sessions/
 ├── LICENSE
 └── lib/
     ├── index.js        # Host 侧：注册 activeSessionsTurn 投影（判成败）
-    └── client.js       # 全部界面：侧栏入口 + main 面板 + 工作区角标 + 搜索
+    └── client.js       # 全部界面：侧栏入口 + main 面板 + 工作区角标 + 搜索 + 在线更新
 ```
 
 ## 许可
